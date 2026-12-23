@@ -43,8 +43,21 @@ CFLAGS+= -I/usr/local/include/ -I/opt/homebrew/include -I$(LIBUSB_INCLUDE) -I$(R
 LDFLAGS+= -L/usr/local/lib -L/opt/homebrew/lib -L$(LIBUSB_LIB) -L$(RTLSDR_LIB) -lrtlsdr -lusb-1.0 
 else
 #Conditional for Windows
+ifneq ($(MSYSTEM_PREFIX),)
+# MSYS2 (sets MSYSTEM_PREFIX): rtl-sdr built in C:\tmp\rtl-sdr, libusb from
+# the MSYS2 package of the current environment (/usr, /mingw64, ...)
+RTLSDR_INCLUDE=/c/tmp/rtl-sdr/include
+RTLSDR_LIB=/c/tmp/rtl-sdr/build/src
+LIBUSB_INCLUDE=$(MSYSTEM_PREFIX)/include/libusb-1.0
+LIBUSB_LIB=$(MSYSTEM_PREFIX)/lib
+endif
+# Old MSYS 1.0 / MinGW (Windows XP builds) uses the /tmp paths above
 CFLAGS+=-I $(LIBUSB_INCLUDE) -I $(RTLSDR_INCLUDE)
-LDFLAGS+=-L$(LIBUSB_INCLUDE) -L$(RTLSDR_LIB) -L/usr/lib -lusb-1.0 -lrtlsdr -lWs2_32
+LDFLAGS+=-L$(LIBUSB_LIB) -L$(RTLSDR_LIB) -L/usr/lib -lusb-1.0 -lrtlsdr
+# Only native MinGW builds use Winsock; MSYS/Cygwin use their POSIX sockets
+ifneq ($(filter MINGW%,$(UNAME)),)
+LDFLAGS+=-lWs2_32
+endif
 endif
 
 
