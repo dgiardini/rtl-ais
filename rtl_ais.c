@@ -490,7 +490,11 @@ struct rtl_ais_context *rtl_ais_start(struct rtl_ais_config *config)
 	if (config->left_freq > config->right_freq)
 		return NULL;
 
-        struct rtl_ais_context *ctx = malloc(sizeof(struct rtl_ais_context));
+        struct rtl_ais_context *ctx = calloc(1, sizeof(struct rtl_ais_context));
+        if (!ctx) {
+                fprintf(stderr, "Failed to allocate rtl_ais context\n");
+                return NULL;
+        }
         ctx->active = 1;
 
         /* precompute rates */

@@ -250,7 +250,10 @@ int free_ais_decoder(void)
     }
     
     freeSoundDecoder();
-    freeaddrinfo(addr);
+    if (addr) {
+        freeaddrinfo(addr);
+        addr = NULL;
+    }
     {
         int i;
         for (i = 0; i < n_extra; i++) {
