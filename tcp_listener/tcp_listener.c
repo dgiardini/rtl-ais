@@ -88,6 +88,13 @@ int initTcpSocket(const char *portnumber, int debug_nmea, int tcp_keep_ais_time)
 		fprintf(stderr, "Failed to create socket! error %d\n", errno);
 		return 0;
 	}
+#if !defined (__WIN32__)
+	// allow restarting right away, while the old port is still in TIME_WAIT
+	// (on Windows SO_REUSEADDR would let other programs steal the port)
+	int reuse = 1;
+	if (setsockopt(sockfd, SOL_SOCKET, SO_REUSEADDR, (char *) &reuse, sizeof(reuse)) < 0)
+		fprintf(stderr, "Warning: setsockopt(SO_REUSEADDR) failed, error %d\n", errno);
+#endif
 	memset((char *) &serv_addr, 0, sizeof(serv_addr));
 	portno = atoi(portnumber);
 	serv_addr.sin_family = AF_INET;
