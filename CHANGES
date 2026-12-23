@@ -1,7 +1,7 @@
 rtl-ais changes
 ===============
 
-0.4 (unreleased)
+0.4 (2026-12-23)
 ----------------
 New features:
 - -U host:port: also send NMEA to extra UDP destinations (repeatable).
