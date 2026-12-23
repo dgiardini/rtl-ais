@@ -6,8 +6,10 @@ ifeq ($(PREFIX),)
     PREFIX := /usr/local
 endif
 UNAME := $(shell uname)
-ifeq ($(UNAME),Linux)
-#Conditional for Linux
+# Windows builds (MSYS/MinGW/Cygwin) report e.g. MINGW64_NT-10.0
+IS_WINDOWS := $(filter MINGW% MSYS% CYGWIN%,$(UNAME))
+ifeq ($(IS_WINDOWS)$(filter Darwin,$(UNAME)),)
+#Conditional for Linux and other Unix-like systems (GNU/Hurd, *BSD...)
 CFLAGS+= $(shell pkg-config --cflags librtlsdr)
 LD_LIBRTLSDR=$(shell pkg-config --libs librtlsdr)
 #Ugly hack. Check if the output of pkg-config is long enough to be valid
@@ -74,7 +76,7 @@ clean:
 	rm -f $(OBJECTS) $(EXECUTABLE) $(EXECUTABLE).exe
 
 install:
-	install -d -m 755 $(PREFIX)/bin
-	install -m 755 $(EXECUTABLE) "$(PREFIX)/bin/"
+	install -d -m 755 $(DESTDIR)$(PREFIX)/bin
+	install -m 755 $(EXECUTABLE) "$(DESTDIR)$(PREFIX)/bin/"
 
 
