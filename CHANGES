@@ -24,6 +24,8 @@ Build:
   for Raspberry Pi and Homebrew on Apple Silicon).
 - Only MINGW/MSYS/CYGWIN are treated as Windows; other Unix-like systems
   (GNU/Hurd, *BSD) use pkg-config.
+- MSYS2 builds: UDP output works (no -lWs2_32 outside native MinGW), and
+  C:\tmp\rtl-sdr plus the MSYS2 libusb are used by default.
 - Removed the old Ubuntu PPA debian/ directory; Debian maintains its own
   packaging.
 
