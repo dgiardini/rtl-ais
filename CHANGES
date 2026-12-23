@@ -1,0 +1,36 @@
+rtl-ais changes
+===============
+
+0.4 (unreleased)
+----------------
+New features:
+- -U host:port: also send NMEA to extra UDP destinations (repeatable).
+- Broadcast UDP addresses (x.x.x.255) are supported.
+- -I: add the sample index to NMEA sentences (packet timing information).
+- Docker image and GitHub workflow for multi-arch containers
+  (i386, amd64, arm32v6/v7, arm64).
+
+Fixes:
+- Multi-sentence NMEA messages with -I were malformed.
+- TCP listener (-T): long multi-sentence messages overflowed the message
+  buffer.
+- Crash on exit: uninitialized context, and freeaddrinfo(NULL) with -T.
+- Build fixes: musl, "multiple definition of __mac_g", nanosleep detection,
+  compiler warnings.
+
+Build:
+- make install supports DESTDIR and PREFIX.
+- Better librtlsdr detection (pkg-config with fallback, extra library paths
+  for Raspberry Pi and Homebrew on Apple Silicon).
+- Only MINGW/MSYS/CYGWIN are treated as Windows; other Unix-like systems
+  (GNU/Hurd, *BSD) use pkg-config.
+- Removed the old Ubuntu PPA debian/ directory; Debian maintains its own
+  packaging.
+
+Thanks to: André Biseth, Bertold Van den Bergh, Bryan Klofas,
+Frederic Guilbault, Ian Katz, Keonsoon Hwang, Pavel Kalian, Rosen Penev,
+JTaveau.
+
+0.3 (2018-07-26)
+----------------
+- Last release before this changelog was started.
