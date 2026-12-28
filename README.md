@@ -35,7 +35,10 @@ Use: rtl_ais [options] [outputfile]
         [-P port (default: 10110)]
         [-U host:port also send NMEA to this UDP address (repeatable)]
         [-T use TCP communication as tcp listener ( -h is ignored)]
-        [-t time to keep ais messages in sec, using tcp listener (default: 15)]
+        [-t time to keep ais messages in sec, only with -T (default: 15)]
+        [-k keep streaming new messages to the connected clients, only with -T.
+            Without -k a client only gets the messages saved before it connected
+            Example: rtl_ais -T -k ]
         [-n log NMEA sentences to console (stderr) (default off)]
         [-L log sound levels to console (stderr) (default off)]
         [-I add sample index to NMEA mesages (default off)]

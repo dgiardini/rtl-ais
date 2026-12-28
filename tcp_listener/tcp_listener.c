@@ -20,12 +20,23 @@
 	#include <sys/socket.h>
 	#include <netinet/in.h>
     #include <arpa/inet.h>
+	#include <sys/select.h>
+	#include <fcntl.h>
+#endif
+
+// A client that disconnects while we are sending must not raise SIGPIPE
+// (where MSG_NOSIGNAL is missing, SO_NOSIGPIPE is used if available)
+#ifdef MSG_NOSIGNAL
+	#define SEND_FLAGS MSG_NOSIGNAL
+#else
+	#define SEND_FLAGS 0
 #endif
 
 typedef struct t_sockIo {
 	int sock;
 	pthread_t thread_t;
 	int sesion_active;
+	int streaming;	// up to date: new messages are sent from add_nmea_ais_message()
 	struct sockaddr_in cli_addr;
 	char from_ip[20];
 	struct t_sockIo *next;
@@ -36,8 +47,10 @@ static int sockfd;
 static int _debug_nmea = 0;
 static int _debug = 0;
 static int _tcp_keep_ais_time = 15;
+static int _tcp_stream_forever = 0;
 static int portno;
-pthread_mutex_t lock=PTHREAD_MUTEX_INITIALIZER;;
+// protects both lists: clients and ais messages
+pthread_mutex_t lock=PTHREAD_MUTEX_INITIALIZER;
 
 // Linked list vars.
 P_TCP_SOCK head = (P_TCP_SOCK) NULL;
@@ -49,6 +62,7 @@ typedef struct t_ais_mess {
 	char message[100];  // max on nmea message is 83 char's
 	char *plmess;
 	int length;
+	unsigned long seq;	// order number, starts at 1
 	struct timeval timestamp;
 	struct t_ais_mess *next;
 
@@ -57,8 +71,7 @@ typedef struct t_ais_mess {
 // Linked list ais messages.
 P_AIS_MESS ais_head = (P_AIS_MESS) NULL;
 P_AIS_MESS ais_end = (P_AIS_MESS) NULL;
-
-pthread_mutex_t ais_lock=PTHREAD_MUTEX_INITIALIZER;;
+static unsigned long ais_last_seq = 0;
 
 // Local Prototypes
 P_TCP_SOCK init_node();
@@ -70,13 +83,16 @@ static void *tcp_listener_fn(void *arg);
 void *handle_remote_close(void *arg);
 void delete_ais_node(P_AIS_MESS p);
 void remove_old_ais_messages( );
+static int send_saved_messages(P_TCP_SOCK t);
+static int set_nonblocking(int s);
 
 #include "tcp_listener.h"
 
-int initTcpSocket(const char *portnumber, int debug_nmea, int tcp_keep_ais_time) {
+int initTcpSocket(const char *portnumber, int debug_nmea, int tcp_keep_ais_time, int tcp_stream_forever) {
 
 	_debug_nmea = debug_nmea;
 	_tcp_keep_ais_time = tcp_keep_ais_time;
+	_tcp_stream_forever = tcp_stream_forever;
 	struct sockaddr_in serv_addr;
 #if defined (__WIN32__)
 	WSADATA wsaData;
@@ -137,6 +153,7 @@ static void *tcp_listener_fn(void *arg) {
 	P_TCP_SOCK t;
 
 	fprintf(stderr, "Tcp listen port %d\nAis message timeout with %d\n", portno, _tcp_keep_ais_time);
+	fprintf(stderr, "Tcp streaming of new messages %s\n", _tcp_stream_forever ? "ON" : "OFF (use -k to enable)");
 
 	while (1) {
 
@@ -172,55 +189,140 @@ static void *tcp_listener_fn(void *arg) {
 }
 
 // ------------------------------------------------------------
-// thread func for hanling client close
+// Set a socket to non blocking mode
 // ------------------------------------------------------------
-void *handle_remote_close(void *arg) {
-	unsigned char buff[100];
-	int rc;
-	P_TCP_SOCK t = (P_TCP_SOCK) arg;
-	P_AIS_MESS ais_temp;
-	struct timeval timeout;
-	timeout.tv_sec = 10;
-	timeout.tv_usec = 0;
-	setsockopt(t->sock, SOL_SOCKET, SO_RCVTIMEO, (char *)&timeout, sizeof(timeout));
+static int set_nonblocking(int s) {
+#if defined (__WIN32__)
+	u_long on = 1;
+	return ioctlsocket(s, FIONBIO, &on) == 0 ? 0 : -1;
+#else
+	int flags = fcntl(s, F_GETFL, 0);
+	if (flags < 0)
+		return -1;
+	return fcntl(s, F_SETFL, flags | O_NONBLOCK) < 0 ? -1 : 0;
+#endif
+}
+
+// ------------------------------------------------------------
+// Send the saved messages to a new client. They are copied with the
+// lock held and sent without it, so a slow client only blocks its own
+// thread. With -k, once there is nothing left to send the client is
+// switched to streaming, under the same lock: no message is lost or
+// repeated. Returns 0 if ok, -1 if the client must be closed.
+// ------------------------------------------------------------
+static int send_saved_messages(P_TCP_SOCK t) {
+	unsigned long last_seq = 0;
+	P_AIS_MESS m;
+	char *buff;
+	int len, sent, rc;
+
+	pthread_mutex_lock(&lock);
 	// get rid of old messages before send
 	remove_old_ais_messages();
 
-	// send saved ais_messages to new socket
-	ais_temp = ais_head;
-	while (ais_temp != NULL) {
-		if (ais_temp->plmess != NULL)
-			rc = send(t->sock, ais_temp->plmess, ais_temp->length, 0);
-		else
-			rc = send(t->sock, ais_temp->message, ais_temp->length, 0);
+	while (1) {
+		len = 0;
+		for (m = ais_head; m != NULL; m = m->next)
+			if (m->seq > last_seq)
+				len += m->length;
+		if (len == 0)
+			break;
+
+		buff = malloc(len);
+		if (buff == NULL) {
+			pthread_mutex_unlock(&lock);
+			return -1;
+		}
+		len = 0;
+		for (m = ais_head; m != NULL; m = m->next) {
+			if (m->seq > last_seq) {
+				memcpy(buff + len, m->plmess != NULL ? m->plmess : m->message, m->length);
+				len += m->length;
+			}
+		}
+		last_seq = ais_last_seq;
+		pthread_mutex_unlock(&lock);
+
+		// the socket is still in blocking mode here
+		for (sent = 0; sent < len; sent += rc) {
+			rc = send(t->sock, buff + sent, len - sent, SEND_FLAGS);
+			if (rc <= 0) {
+				free(buff);
+				return -1;
+			}
+		}
 		if( _debug)
-			fprintf( stdout, "%ld: Send to %s, <%.*s>, rc=%d\n",ais_temp->timestamp.tv_sec, t->from_ip, ais_temp->length, ais_temp->message, rc);
-		ais_temp = ais_temp->next;
+			fprintf( stdout, "Sent %d bytes of saved messages to %s\n", len, t->from_ip);
+		free(buff);
+
+		pthread_mutex_lock(&lock);
+		if (!_tcp_stream_forever)
+			break;
 	}
 
-	while(1){
-
-		rc = recv(t->sock, (char *)buff, 99, 0);
-		if( rc < 0) {
-
-			// check timeout
-			if (errno == EAGAIN)
-				continue;
-			if( _debug)
-				fprintf( stdout, "Some socket error happend %d\n", errno);
-			break;
-		}
-		else if( rc == 0) {
-			if( _debug)
-				fprintf( stdout, "client gracefully closed the socket\n");
-	    	break;
-		}
-		else {
-			if( _debug)
-				fprintf( stdout, "Something receiced from client <%.*s>\n", rc, buff );
-			break;
-		}
+	rc = 0;
+	if (_tcp_stream_forever) {
+		rc = set_nonblocking(t->sock);
+		if (rc == 0)
+			t->streaming = 1;
 	}
+	pthread_mutex_unlock(&lock);
+	return rc;
+}
+
+// ------------------------------------------------------------
+// thread func for each client: sends the saved messages and then waits
+// for the client to close. New messages (-k) are not sent from here, see
+// add_nmea_ais_message()
+// ------------------------------------------------------------
+void *handle_remote_close(void *arg) {
+	char buff[100];
+	int rc, active;
+	P_TCP_SOCK t = (P_TCP_SOCK) arg;
+	struct timeval timeout;
+	fd_set fds;
+
+	// nobody joins this thread
+	pthread_detach(pthread_self());
+
+	active = (send_saved_messages(t) == 0);
+
+	while (active) {
+		FD_ZERO(&fds);
+		FD_SET(t->sock, &fds);
+		timeout.tv_sec = 1;
+		timeout.tv_usec = 0;
+		rc = select(t->sock + 1, &fds, NULL, NULL, &timeout);
+
+		// add_nmea_ais_message() clears it if the client can't be served
+		pthread_mutex_lock(&lock);
+		active = t->sesion_active;
+		pthread_mutex_unlock(&lock);
+		if (!active || rc == 0)
+			continue;
+#if !defined (__WIN32__)
+		if (rc < 0 && errno == EINTR)
+			continue;
+#endif
+		if (rc < 0)
+			break;
+
+		rc = recv(t->sock, buff, sizeof(buff), 0);
+		if (rc <= 0) {
+			if( _debug)
+				fprintf( stdout, "client %s closed the socket, rc=%d\n", t->from_ip, rc);
+			break;
+		}
+		// Data from the client: ignored with -k, otherwise close the socket
+		if (!_tcp_stream_forever)
+			break;
+	}
+
+	// no more sends to this socket before closing it
+	pthread_mutex_lock(&lock);
+	t->streaming = 0;
+	pthread_mutex_unlock(&lock);
+
 	shutdown(t->sock, 2);
 #if defined (__WIN32__)
 		closesocket(t->sock);
@@ -254,6 +356,17 @@ int accept_c(P_TCP_SOCK p_tcp_sock) {
 		return error_category(errno);
 	}
 
+#if defined (SO_NOSIGPIPE)
+	setsockopt(p_tcp_sock->sock, SOL_SOCKET, SO_NOSIGPIPE, (char *) &optval, optlen);
+#endif
+#if !defined (__WIN32__)
+	// select() can't handle it
+	if (p_tcp_sock->sock >= FD_SETSIZE) {
+		fprintf(stderr, "Too many open sockets, client rejected\n");
+		return -2;
+	}
+#endif
+
 	sprintf(p_tcp_sock->from_ip, "%.*s", 19, inet_ntoa(p_tcp_sock->cli_addr.sin_addr));
 	if (_debug) {
 		fprintf(stdout, "connect from %s\n", p_tcp_sock->from_ip);
@@ -265,7 +378,7 @@ int accept_c(P_TCP_SOCK p_tcp_sock) {
 }
 
 // ------------------------------------------------------------
-// Remove messages older than timeout
+// Remove messages older than timeout. Call it with the lock held
 // ------------------------------------------------------------
 void remove_old_ais_messages( ) {
 	struct timeval now;
@@ -280,9 +393,7 @@ void remove_old_ais_messages( ) {
 			if( _debug)
 				fprintf(stdout, "remove mess <%.*s>, timeout %ld\n", temp->length, temp->message, (long) (now.tv_sec - temp->timestamp.tv_sec));
 			temp_1 = temp->next;
-			pthread_mutex_lock(&ais_lock);
 			delete_ais_node(temp);
-			pthread_mutex_unlock(&ais_lock);
 			temp = temp_1;
 		} else {
 			temp = temp->next;
@@ -291,23 +402,30 @@ void remove_old_ais_messages( ) {
 }
 
 // ------------------------------------------------------------
-// send ais message to all clients
+// save the ais message and, with -k, send it to all clients that are up
+// to date. Called from the decoder: it must never block on a client
 // ------------------------------------------------------------
 int add_nmea_ais_message(const char * mess, unsigned int length) {
 
 	P_AIS_MESS new_node;
+	P_TCP_SOCK t;
+
+	pthread_mutex_lock(&lock);
 
 	// remove eventually old messages
 	remove_old_ais_messages();
 
-	pthread_mutex_lock(&ais_lock);
-
 	// allocate an add the new message
 	new_node = (P_AIS_MESS) malloc(sizeof(AIS_MESS));
+	if (new_node == NULL) {
+		pthread_mutex_unlock(&lock);
+		return -1;
+	}
 	if (length>=sizeof(new_node->message)) {
 		new_node->plmess = malloc(length);
 		if(new_node->plmess == NULL) {
 			free(new_node);
+			pthread_mutex_unlock(&lock);
 			return -1;
 		} 
 		strncpy(new_node->plmess, mess, length);
@@ -317,6 +435,7 @@ int add_nmea_ais_message(const char * mess, unsigned int length) {
 		strncpy(new_node->message, mess, length);
 	}
 	new_node->length = length;
+	new_node->seq = ++ais_last_seq;
 	gettimeofday(&new_node->timestamp, NULL);
 
 
@@ -328,7 +447,19 @@ int add_nmea_ais_message(const char * mess, unsigned int length) {
 	new_node->next = NULL;
 	ais_end = new_node;
 
-	pthread_mutex_unlock(&ais_lock);
+	for (t = head; t != NULL; t = t->next) {
+		if (!t->streaming)
+			continue;
+		// Non blocking. On error, or if the client doesn't read and its
+		// buffer is full, drop it: its thread closes the socket
+		if (send(t->sock, mess, length, SEND_FLAGS) != (int) length) {
+			fprintf(stderr, "Tcp client %s dropped: disconnected or too slow\n", t->from_ip);
+			t->streaming = 0;
+			t->sesion_active = 0;
+		}
+	}
+
+	pthread_mutex_unlock(&lock);
 
 	return 0;
 }

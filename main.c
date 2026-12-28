@@ -55,8 +55,11 @@ void usage(void)
 		"\t[-h host (default: 127.0.0.1)]\n"
 		"\t[-P port (default: 10110)]\n"
 		"\t[-U host:port also send NMEA to this UDP address (repeatable)]\n"
-		"\t[-T use TCP communication, rtl-ais is tcp server ( -h is ignored)\n"
-		"\t[-t time to keep ais messages in sec, using tcp listener (default: 15)\n"
+		"\t[-T use TCP communication, rtl-ais is tcp server ( -h is ignored)]\n"
+		"\t[-t time to keep ais messages in sec, only with -T (default: 15)]\n"
+		"\t[-k keep streaming new messages to the connected clients, only with -T.\n"
+		"\t    Without -k a client only gets the messages saved before it connected\n"
+		"\t    Example: rtl_ais -T -k ]\n"
 		"\t[-n log NMEA sentences to console (stderr) (default off)]\n"
 		"\t[-I add sample index to NMEA messages (default off)]\n"
 		"\t[-L log sound levels to console (stderr) (default off)]\n\n"
@@ -107,7 +110,7 @@ int main(int argc, char **argv)
         config.host = strdup("127.0.0.1");
         config.port = strdup("10110");
         
-	while ((opt = getopt(argc, argv, "l:r:s:o:EODd:g:p:RATIt:P:h:nLS:U:?")) != -1)
+	while ((opt = getopt(argc, argv, "l:r:s:o:EODd:g:p:RATIkt:P:h:nLS:U:?")) != -1)
 	{
 		switch (opt) {
 		case 'l':
@@ -160,6 +163,9 @@ int main(int argc, char **argv)
                 case 't':
                         config.tcp_keep_ais_time = atoi(optarg);
                         break;
+                case 'k':
+                        config.tcp_stream_forever = 1;
+                        break;
 		case 'h':
 			config.host=strdup(optarg);
 			break;
@@ -181,6 +187,11 @@ int main(int argc, char **argv)
 			usage();
 			return 2;
 		}
+	}
+
+	if (config.tcp_stream_forever && !config.use_tcp_listener) {
+		fprintf(stderr, "Error: -k only works with -T (TCP server). Use: rtl_ais -T -k\n");
+		return 2;
 	}
 
 	if (argc <= optind) {

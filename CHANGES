@@ -1,6 +1,16 @@
 rtl-ais changes
 ===============
 
+Unreleased
+----------
+New features:
+- -k: with -T, keep streaming new messages to the connected TCP clients.
+  Based on PR #34 by mik3y (#33).
+
+Fixes:
+- TCP listener (-T): a client disconnecting while receiving the saved
+  messages no longer shuts down rtl_ais.
+
 0.4 (2026-12-23)
 ----------------
 New features:
