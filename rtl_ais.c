@@ -236,10 +236,44 @@ static int polar_discriminant(int ar, int aj, int br, int bj)
 }
 #endif
 
+/*
+ * Approximate atan2 with integers: returns the angle of (x, y), pre scaled for
+ * int16 (pi = 1<<14).
+ *
+ * How it works, for y >= 0 (if y is negative, the angle is negated):
+ *
+ *   x >= 0:  angle =  pi/4 - pi/4 * (x - y) / (x + y)
+ *   x <  0:  angle = 3pi/4 - pi/4 * (x + y) / (y - x)
+ *
+ * In both cases it is: base - pi/4 * num / den, with |num| <= den.
+ *
+ * The problem: x and y are products of two samples, so they grow with the
+ * square of the signal level. pi/4 is 1<<12, and with den >= 1<<19 (strong
+ * signals) pi/4 * num may not fit in 32 bits. It wraps around and the angle is
+ * wrong, so messages from ships with a strong signal were lost. For example:
+ *
+ *   x = 600000, y = 0: the angle is 0
+ *   4096 * 600000 = 2457600000, more than 2147483647: wraps to -1837367296
+ *   result: 4096 + 3062 = 7158, that is 79 degrees instead of 0
+ *
+ * The fix, step by step:
+ *
+ *  1. Get num and den, without multiplying yet.
+ *  2. While den is too big, divide both by 16. The angle depends only on
+ *     num / den, so it is the same except for the bits that are dropped.
+ *  3. Now pi/4 * num always fits: |num| <= den < 1<<19, times 1<<12 is less
+ *     than 1<<31.
+ *
+ * After step 2 den is still at least 1<<15, enough to keep the error in 1
+ * unit of the result (0.01 degrees). Weak signals don't enter the loop: they
+ * give exactly the same result as before.
+ *
+ * CPU: one comparison, and two shifts for each turn with strong signals. The
+ * division is still a 32 bit one: no float or 64 bits, slow on old ARMs.
+ */
 static int fast_atan2(int y, int x)
-/* pre scaled for int16 */
 {
-	int yabs, angle;
+	int yabs, angle, num, den;
 	int pi4=(1<<12), pi34=3*(1<<12);  // note pi = 1<<14
 	if (x==0 && y==0) {
 		return 0;
@@ -248,11 +282,23 @@ static int fast_atan2(int y, int x)
 	if (yabs < 0) {
 		yabs = -yabs;
 	}
+	/* Step 1: base angle, numerator and denominator */
 	if (x >= 0) {
-		angle = pi4  - pi4 * (x-yabs) / (x+yabs);
+		angle = pi4;
+		num = x - yabs;
+		den = x + yabs;
 	} else {
-		angle = pi34 - pi4 * (x+yabs) / (yabs-x);
+		angle = pi34;
+		num = x + yabs;
+		den = yabs - x;
 	}
+	/* Step 2: strong signal, scale both down by the same factor */
+	while (den >= (1<<19)) {
+		num >>= 4;
+		den >>= 4;
+	}
+	/* Step 3: this product can't overflow now */
+	angle -= pi4 * num / den;
 	if (y < 0) {
 		return -angle;
 	}
