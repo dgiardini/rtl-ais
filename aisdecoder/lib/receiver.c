@@ -169,10 +169,59 @@ static void pll_bit_sync(struct receiver *rx, const float *filtered, int len)
  *
  * CPU: each decoder runs once per bit, so there are 5 times more calls to
  * protodec_decode(), but the filters, the costly part, still run only once.
+ *
+ *
+ * FREQUENCY OFFSET
+ *
+ * The problem: after the FM demodulator the value of a sample is the
+ * frequency of the signal: above the channel center is positive, below is
+ * negative. So a bit is read by comparing the sample with 0. But neither the
+ * transmitter nor the dongle are exactly on frequency, and that error moves
+ * the whole signal up or down:
+ *
+ *      on frequency               off frequency
+ *
+ *                                  __    __       <- 1
+ *       __    __       <- 1       /  \  /  \
+ *   0 -/--\--/--\--             /    \/    \      <- 0, too close to the limit
+ *     /    \/    \    <- 0   0 ------------------
+ *
+ * With a small error one of the two levels is closer to 0 and some noise is
+ * enough to read it wrong. With a big one all the bits are read as 1 (or 0).
+ * Every ship has its own error, so -p (ppm) can't correct them all.
+ *
+ * The fix: compare with the center of the signal of each burst, instead of
+ * with 0. The center is measured in the preamble, the fixed pattern that
+ * starts every AIS message. On the air it is 2 bits high and 2 bits low:
+ *
+ *    1  1  0  0  1  1  0  0  1  1  0  0 ...
+ *   <- 4 bits -><- 4 bits -><- 4 bits ->
+ *
+ * Every 4 bits there are as many high samples as low ones. They cancel out in
+ * the average, and what is left is the offset. It doesn't matter where the 4
+ * bits start, so one average is good for all the phases.
+ *
+ * Step by step, for each sample:
+ *
+ *  1. Update the sums of the last 4 and 8 bits.
+ *  2. If this phase is still looking for a preamble, its threshold is the
+ *     average of the last 4 bits: short, to be ready soon after the burst
+ *     starts.
+ *  3. Compare the sample with the threshold to get the bit, and decode it.
+ *  4. If that bit completed the preamble, change the threshold to the average
+ *     of the last 8 bits: longer, so less noisy.
+ *  5. From there to the end of the frame the threshold is not touched. The
+ *     data doesn't have as many ones as zeros, so its average is not the
+ *     offset. When the frame ends or is dropped, the phase goes back to 2.
+ *
+ * CPU: each sum needs one addition and one subtraction per sample, whatever
+ * its length is, and there are no divisions: instead of comparing the sample
+ * with sum / RX_HOLD, sample * RX_HOLD is compared with the sum.
  */
 static void multiphase_bit_sampling(struct receiver *rx, const float *filtered, int len)
 {
-	int i, bit, phase;
+	int i, bit, phase, sample, pos, oldest_hunt;
+	struct demod_state_t *d;
 	char b;
 
 	for (i = 0; i < len; i++) {
@@ -181,9 +230,32 @@ static void multiphase_bit_sampling(struct receiver *rx, const float *filtered, 
 		/* whose turn it is; kept in rx because a bit can be split
 		 * between two buffers */
 		phase = rx->phase;
+		d = &rx->decoder[phase];
 
-		/* slice: positive is 1, negative is 0 */
-		bit = (filtered[i] > 0);
+		/* Step 1: running sums. Add the new sample and subtract the one
+		 * that is now too old: 8 bits ago for sum_hold (it is where the
+		 * new one goes) and 4 bits ago for sum_hunt. They are integers
+		 * because with floats the rounding errors would pile up. */
+		sample = (int)filtered[i];
+		pos = rx->history_pos;
+		oldest_hunt = pos - RX_HUNT;
+		if (oldest_hunt < 0)
+			oldest_hunt += RX_HOLD;		/* circular buffer */
+		rx->sum_hold += sample - rx->history[pos];
+		rx->sum_hunt += sample - rx->history[oldest_hunt];
+		rx->history[pos] = sample;
+		if (++rx->history_pos == RX_HOLD)
+			rx->history_pos = 0;
+
+		/* Step 2: no preamble yet (ST_SKURR), so the threshold follows
+		 * the last 4 bits. center is always average * RX_HOLD, and here
+		 * the sum is only of RX_HUNT samples: scale it. */
+		if (d->state == ST_SKURR)
+			rx->center[phase] = rx->sum_hunt * (RX_HOLD / RX_HUNT);
+
+		/* Step 3: slice. Above the center is 1, below is 0. It is
+		 * sample > center / RX_HOLD, without the division. */
+		bit = (sample * RX_HOLD > rx->center[phase]);
 
 		/* NRZI: no change is a 1, a change is a 0. Compare with the
 		 * previous bit of this same phase (5 samples ago), not with
@@ -192,7 +264,17 @@ static void multiphase_bit_sampling(struct receiver *rx, const float *filtered, 
 		rx->lastbit[phase] = bit;
 
 		/* each phase has its own decoder, with its own state */
-		protodec_decode(&b, 1, &rx->decoder[phase], rx->samplenum);
+		if (d->state == ST_SKURR) {
+			protodec_decode(&b, 1, d, rx->samplenum);
+
+			/* Step 4: this bit completed the preamble. The last 8
+			 * bits are all preamble: use their average. */
+			if (d->state == ST_PREAMBLE)
+				rx->center[phase] = rx->sum_hold;
+		} else {
+			/* Step 5: inside a frame, center stays as it is */
+			protodec_decode(&b, 1, d, rx->samplenum);
+		}
 
 		/* next sample, next phase: 0 1 2 3 4 0 1 2... */
 		if (++rx->phase == RX_PHASES)
