@@ -32,6 +32,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 #include <math.h>
 #ifdef WIN32
 	#include <fcntl.h>
@@ -373,6 +374,7 @@ static void arbitrary_upsample(int16_t *buf1, int16_t *buf2, int len1, int len2)
 struct rtl_ais_context
 {
         int active, dc_filter, use_internal_aisdecoder;
+        volatile int rtlsdr_done;	/* rtlsdr_thread has nothing left to do */
 
         pthread_t demod_thread;
         pthread_t rtlsdr_thread;
@@ -416,6 +418,7 @@ static void *rtlsdr_thread_fn(void *arg)
                           DEFAULT_BUF_LENGTH);
         
         ctx->active = 0;
+        ctx->rtlsdr_done = 1;	/* the last thing: rtl_ais_cleanup() waits for it */
         return 0;
 }
 
@@ -713,18 +716,36 @@ const char *rtl_ais_next_message(struct rtl_ais_context *ctx)
 
 void rtl_ais_cleanup(struct rtl_ais_context *ctx)
 {
-	rtlsdr_cancel_async(ctx->dev);
         ctx->active = 0;
 
+	/*
+	 * Stop reading the dongle, and wait until it has really stopped.
+	 *
+	 * The problem: rtlsdr_cancel_async() does nothing if the reading hasn't
+	 * started yet. With Ctrl-C during the initialization, we get here when
+	 * rtlsdr_thread has just been created:
+	 *
+	 *   1. here:            rtlsdr_cancel_async(), too early: ignored
+	 *   2. rtlsdr_thread:   rtlsdr_read_async() starts reading
+	 *   3. here:            rtlsdr_close() waits for the reading to end
+	 *
+	 * Nobody cancels it again, so it waited forever.
+	 *
+	 * The fix: repeat the cancel until the thread says that it has ended.
+	 * If one is too early, the next one will work.
+	 */
+	while (!ctx->rtlsdr_done) {
+		rtlsdr_cancel_async(ctx->dev);
+		usleep(10000);
+	}
+	pthread_join(ctx->rtlsdr_thread, NULL);
         pthread_detach(ctx->demod_thread);
-        pthread_detach(ctx->rtlsdr_thread);
 
 	if (ctx->file != stdout) {
 		if(ctx->file)
 			fclose(ctx->file);
 	}
 
-	rtlsdr_cancel_async(ctx->dev);
 	safe_cond_signal(&ctx->ready, &ctx->ready_m);
 	pthread_cond_destroy(&ctx->ready);
 	pthread_mutex_destroy(&ctx->ready_m);

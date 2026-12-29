@@ -15,6 +15,7 @@
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
 
+#include <errno.h>
 #include <signal.h>
 #include <string.h>
 #include <stdio.h>
@@ -89,18 +90,29 @@ void usage(void)
  *
  * The fix:
  *
- *  1. The handler only sets a flag. The message is printed at the end of
- *     main(). Printing isn't safe inside a handler anyway: the signal can
- *     arrive in the middle of another fprintf().
- *  2. SIGPIPE is ignored (see main()), so writing to a closed pipe is just an
+ *  1. SIGPIPE is ignored (see main()), so writing to a closed pipe is just an
  *     error returned by the write. Losing the console is not a reason to
  *     stop: the messages are still sent by UDP or TCP.
+ *  2. The handler prints with write(), because fprintf() isn't safe there: the
+ *     signal can arrive in the middle of another fprintf().
+ *  3. The handler sets a flag, and main() does the rest. The flag is read only
+ *     after the dongle is initialized, that takes a while. That's why the
+ *     message is printed here: to show that the signal was received.
+ *  4. The default action is restored, so a second Ctrl-C (or kill) ends the
+ *     program right away. It is the way out if the USB gets stuck.
  */
 static volatile sig_atomic_t do_exit = 0;
 static void sighandler(int signum)
 {
-        (void)(signum); // unused argument
+	static const char msg[] = "Signal caught, exiting! (again to force it)\n";
+	int saved_errno = errno;	/* the interrupted code may be using it */
+
+	if (write(2, msg, sizeof(msg) - 1) < 0) {
+		/* stderr is closed: nothing to do */
+	}
 	do_exit = 1;
+	signal(signum, SIG_DFL);
+	errno = saved_errno;
 }
 
 int main(int argc, char **argv)
@@ -271,9 +283,6 @@ int main(int argc, char **argv)
 		usleep(50000);
 	#endif
         }
-	/* printed here and not in the signal handler, see SIGNALS */
-	if (do_exit)
-		fprintf(stderr, "Signal caught, exiting!\n");
         rtl_ais_cleanup(ctx);
         return 0;
 }
