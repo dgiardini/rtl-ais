@@ -142,6 +142,32 @@ void sound_level_changed(float level, int channel, unsigned char high) {
         fprintf(stderr, "Level on ch %d: %.0f %%\n", channel, level);
 }
 
+/*
+ * Send a message, and keep running if it can't be sent.
+ *
+ * The problem: any error used to call abort(). But many are temporary, like
+ * the WiFi being down for a moment, and one was enough to stop the receiver
+ * until somebody started it again.
+ *
+ * The fix: the message is lost, but decoding goes on and the next one is
+ * tried as usual, so it recovers by itself when the network is back.
+ *
+ * It is reported only when the failure starts and when it ends. Otherwise, a
+ * long one would fill the log with a line for each message.
+ */
+static void send_or_report(const char *sentence, unsigned int length) {
+	static int failing = 0;		/* the previous message couldn't be sent */
+
+	if (send_nmea(sentence, length) == -1) {
+		if (!failing)
+			fprintf(stderr, "Error sending NMEA message: %s. Will keep trying\n", strerror(errno));
+		failing = 1;
+	} else if (failing) {
+		fprintf(stderr, "Sending NMEA messages again\n");
+		failing = 0;
+	}
+}
+
 void nmea_sentence_received(const char *sentence,
                           unsigned int length,
                           unsigned char sentences,
@@ -149,10 +175,7 @@ void nmea_sentence_received(const char *sentence,
     append_message(sentence);
 
     if (sentences == 1) {
-        if (send_nmea( sentence, length) == -1){
-			fprintf(stderr,"Error sending UDP packet with NMEA message: %s\n", strerror(errno));
-			abort();
-		}
+        send_or_report(sentence, length);
         if (debug_nmea) fprintf(stderr, "%s", sentence);
     } else {
         if (buffer_count + length < MAX_BUFFER_LENGTH) {
@@ -163,10 +186,7 @@ void nmea_sentence_received(const char *sentence,
         }
 
         if (sentences == sentencenum && buffer_count > 0) {
-            if (send_nmea( buffer, buffer_count) == -1){
-				fprintf(stderr,"Error sending UDP packet with NMEA message (buffer_count=%d):%s\n",buffer_count, strerror(errno));
-				abort();
-			}
+            send_or_report(buffer, buffer_count);
             if (debug_nmea) fprintf(stderr, "%s", buffer);
             buffer_count=0;
         };
