@@ -464,7 +464,15 @@ static void *demod_thread_fn(void *arg)
 			run_rtlais_decoder(ctx->stereo.result,ctx->stereo.result_len);
 		}
 		else{
-                    fwrite(ctx->stereo.result, 2, ctx->stereo.result_len, ctx->file);
+			/* With -A the samples are the only output. If they can't be
+			 * written (the program reading them has ended, or the disk
+			 * is full) there is nothing left to do: stop. SIGPIPE is
+			 * ignored, so nobody else would notice. main() sees that
+			 * active is 0 and exits. */
+			if (fwrite(ctx->stereo.result, 2, ctx->stereo.result_len, ctx->file) != (size_t)ctx->stereo.result_len) {
+				fprintf(stderr, "Error writing samples, exiting!\n");
+				ctx->active = 0;
+			}
 		}
 	}
 

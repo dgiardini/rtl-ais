@@ -78,11 +78,28 @@ void usage(void)
 	exit(1);
 }
 
-static volatile int do_exit = 0;
+/*
+ * SIGNALS
+ *
+ * The problem: when the output goes to a program that ends first, like in
+ * "rtl_ais -n 2>&1 | head", writing to it raises SIGPIPE. The handler used to
+ * print a message, to that same broken pipe: that raised another SIGPIPE,
+ * which called the handler again, and so on. rtl_ais was left using 100% of
+ * the CPU, and only kill -9 could stop it.
+ *
+ * The fix:
+ *
+ *  1. The handler only sets a flag. The message is printed at the end of
+ *     main(). Printing isn't safe inside a handler anyway: the signal can
+ *     arrive in the middle of another fprintf().
+ *  2. SIGPIPE is ignored (see main()), so writing to a closed pipe is just an
+ *     error returned by the write. Losing the console is not a reason to
+ *     stop: the messages are still sent by UDP or TCP.
+ */
+static volatile sig_atomic_t do_exit = 0;
 static void sighandler(int signum)
 {
         (void)(signum); // unused argument
-	fprintf(stderr, "Signal caught, exiting!\n");
 	do_exit = 1;
 }
 
@@ -97,6 +114,8 @@ int main(int argc, char **argv)
 	sigaction(SIGINT, &sigact, NULL);
 	sigaction(SIGTERM, &sigact, NULL);
 	sigaction(SIGQUIT, &sigact, NULL);
+	/* a closed pipe is a write error, not a reason to exit (see SIGNALS) */
+	sigact.sa_handler = SIG_IGN;
 	sigaction(SIGPIPE, &sigact, NULL);
 #else
 	signal(SIGINT, sighandler);
@@ -252,6 +271,9 @@ int main(int argc, char **argv)
 		usleep(50000);
 	#endif
         }
+	/* printed here and not in the signal handler, see SIGNALS */
+	if (do_exit)
+		fprintf(stderr, "Signal caught, exiting!\n");
         rtl_ais_cleanup(ctx);
         return 0;
 }
