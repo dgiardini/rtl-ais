@@ -33,6 +33,21 @@
 #define MAX_AIS_PACKET_TYPE 27
 #define NMEABUFFER_LEN 128
 
+/* Outcome of a frame, worst to best */
+#define FRAME_WRONG_SIZE 0
+#define FRAME_WRONG_CRC 1
+#define FRAME_OK 2
+
+/* Shared by all the decoders that listen to the same channel, each one
+ * with a different sampling phase */
+struct frame_group {
+	int count[3];		/* frames by outcome (FRAME_*) */
+	unsigned char seqnr;
+	int seen;		/* there was a previous frame */
+	unsigned char best;	/* best outcome for the last frame */
+	unsigned long last_end;	/* sample number where it ended */
+};
+
 struct demod_state_t {
 	char chanid;
 	int state;
@@ -47,10 +62,7 @@ struct demod_state_t {
 	char last;
 	int antallpreamble;
 	int bitstuff;
-	int receivedframes;
-	int lostframes;
-	int lostframes2;
-	unsigned char seqnr;
+	struct frame_group *group;
 
     unsigned long startsample;
     int add_sample_num;
@@ -60,7 +72,8 @@ struct demod_state_t {
 	char *nmea;
 };
 
-void protodec_initialize(struct demod_state_t *d, struct serial_state_t *serial, char chanid, int add_sample_num);
+void protodec_initialize(struct demod_state_t *d, struct serial_state_t *serial, char chanid, int add_sample_num, struct frame_group *group);
+void protodec_deinit(struct demod_state_t *d);
 void protodec_reset(struct demod_state_t *d);
 void protodec_getdata(int bufferlengde, struct demod_state_t *d);
 void protodec_decode(char *in, int count, struct demod_state_t *d, unsigned long samplenum);

@@ -73,6 +73,12 @@ $ # Test running the command
 $ ./rtl_ais
 ```
 
+The AIS decoder uses multiphase bit sampling. To build it with the original PLL instead, for example to compare them:
+
+```console
+$ make clean && CFLAGS="-O2 -DUSE_PLL_BIT_SYNC" make
+```
+
 For compiling a MS Windows executable you will need a working MSYS/MinGW environment.
 Edit the `Makefile`, and modify these lines:
 

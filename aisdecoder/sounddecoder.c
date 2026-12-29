@@ -76,17 +76,17 @@ void run_mem_decoder(short * buf, int len,int max_buf_len)
 	
 	if(time_print_stats && (time(NULL)-tprev >= time_print_stats))
 	{
-		struct demod_state_t *d = rx_a->decoder;
+		struct frame_group *g = &rx_a->frames;
 		tprev=time(NULL);
 		fprintf(stderr,
 				"A: Received correctly: %d packets, wrong CRC: %d packets, wrong size: %d packets\n",
-				d->receivedframes, d->lostframes,
-				d->lostframes2);
-		d = rx_b->decoder;
+				g->count[FRAME_OK], g->count[FRAME_WRONG_CRC],
+				g->count[FRAME_WRONG_SIZE]);
+		g = &rx_b->frames;
 			fprintf(stderr,
 				"B: Received correctly: %d packets, wrong CRC: %d packets, wrong size: %d packets\n",
-				d->receivedframes, d->lostframes,
-				d->lostframes2);
+				g->count[FRAME_OK], g->count[FRAME_WRONG_CRC],
+				g->count[FRAME_WRONG_SIZE]);
 	}
 }
 void runSoundDecoder(int *stop) {

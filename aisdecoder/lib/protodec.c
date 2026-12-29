@@ -34,20 +34,17 @@ decoder_on_nmea_sentence_received on_nmea_sentence_received=NULL;
 #include <dmalloc.h>
 #endif
 
-void protodec_initialize(struct demod_state_t *d, struct serial_state_t *serial, char chanid, int add_sample_num)
+void protodec_initialize(struct demod_state_t *d, struct serial_state_t *serial, char chanid, int add_sample_num, struct frame_group *group)
 {
 	memset(d, 0, sizeof(struct demod_state_t));
 
 	d->chanid = chanid;
 	d->serial = serial;
 	
-	d->receivedframes = 0;
-	d->lostframes = 0;
-	d->lostframes2 = 0;
+	d->group = group;
 	
 	protodec_reset(d);
 	
-	d->seqnr = 0;
     d->add_sample_num = add_sample_num;
 	
     d->buffer = hmalloc(DEMOD_BUFFER_LEN);
@@ -198,7 +195,7 @@ void protodec_generate_nmea(struct demod_state_t *d, int bufferlen, int fillbits
         memcpy(&d->nmea[k], ",0*00\0", 6);
 		
 		if (sentences > 1) {
-            d->nmea[11] = '0' + d->seqnr;
+            d->nmea[11] = '0' + d->group->seqnr;
             d->nmea[12] = ',';
             d->nmea[13] = d->chanid;
             d->nmea[14] = ',';
@@ -244,12 +241,52 @@ void protodec_getdata(int bufferlen, struct demod_state_t *d)
 
 	protodec_generate_nmea(d, bufferlen, fillbits, received_t);
 	
-	d->seqnr++;
-	if (d->seqnr > 9)
-		d->seqnr = 0;
+	d->group->seqnr++;
+	if (d->group->seqnr > 9)
+		d->group->seqnr = 0;
 	
 	if (type < 1 || type > MAX_AIS_PACKET_TYPE)
 		return; // unsupported packet type
+}
+
+/*
+ * REPEATED FRAMES
+ *
+ * With multiphase bit sampling (see receiver.c) several decoders usually get
+ * the same transmission, but it must be sent and counted only once. Frames of
+ * the same channel that end almost together are the same transmission.
+ *
+ * How close is "almost together"? The phases are less than one bit apart. But
+ * a phase that misses the end flag can find a false one up to 7 bits later
+ * and still get a good CRC, because it is computed on whole bytes. Two real
+ * frames can't end this close: 9 bits * 5 samples.
+ */
+#define SAME_FRAME_SAMPLES 45
+
+/*
+ * Every decoder calls this at the end of each frame, good or bad. It counts
+ * the transmission once, with the best outcome of all the phases: if one had
+ * a wrong CRC and then another gets it right, it is moved from "wrong CRC"
+ * to "correct".
+ *
+ * Returns 1 only for the first phase that got it right: that one sends the
+ * message, the rest are dropped.
+ */
+static int protodec_frame_end(struct frame_group *g, unsigned long samplenum, int outcome)
+{
+	/* is it the transmission that another phase has just finished? */
+	int same = g->seen && samplenum - g->last_end <= SAME_FRAME_SAMPLES;
+
+	g->last_end = samplenum;
+	g->seen = 1;
+	if (same) {
+		if (outcome <= g->best)
+			return 0;		/* nothing better: ignore it */
+		g->count[g->best]--;		/* better: replace the previous outcome */
+	}
+	g->best = outcome;
+	g->count[outcome]++;
+	return outcome == FRAME_OK;
 }
 
 void protodec_decode(char *in, int count, struct demod_state_t *d, unsigned long samplenum)
@@ -356,14 +393,10 @@ void protodec_decode(char *in, int count, struct demod_state_t *d, unsigned long
 			bufferlength = d->bufferpos - 6 - 16;
 			if (in[i] == 0 && bufferlength > 0) {
 				correct = protodec_calculate_crc(bufferlength, d);
-				if (correct) {
-					d->receivedframes++;
+				if (protodec_frame_end(d->group, samplenum, correct ? FRAME_OK : FRAME_WRONG_CRC))
 					protodec_getdata(bufferlength, d);
-				} else {
-					d->lostframes++;
-				}
 			} else {
-				d->lostframes2++;
+				protodec_frame_end(d->group, samplenum, FRAME_WRONG_SIZE);
 			}
 			protodec_reset(d);
 			break;

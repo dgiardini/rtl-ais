@@ -35,16 +35,33 @@ extern "C" {
 #include "protodec.h"
 #include "callbacks.h"
 
+/*
+ * Number of decoders per channel (see BIT SYNCHRONIZATION in receiver.c).
+ * Multiphase bit sampling uses one for each sample of a bit: 48000 / 9600 = 5.
+ * The original PLL picks a single sample per bit, so it needs only one.
+ */
+#ifdef USE_PLL_BIT_SYNC
+#define RX_PHASES 1
+#else
+#define RX_PHASES 5
+#endif
+
 struct receiver {
 	struct filter *filter;
 	char name;
-	int lastbit;
 	int num_ch;
 	int ch_ofs;
+#ifdef USE_PLL_BIT_SYNC
+	int lastbit;
 	unsigned int pll;
 	unsigned int pllinc;
-	struct demod_state_t *decoder;
 	int prev;
+#else
+	int phase;			/* phase of the next sample: 0 to RX_PHASES - 1 */
+	int lastbit[RX_PHASES];		/* previous bit of each phase, for NRZI */
+#endif
+	struct demod_state_t decoder[RX_PHASES];
+	struct frame_group frames;	/* shared by all the decoders of the channel */
 	time_t last_levellog;
     unsigned long samplenum;
 };
