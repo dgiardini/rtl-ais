@@ -10,6 +10,14 @@ rtl-ais provides the `rtl_ais` command, which decodes AIS data from Software Def
 | OSX        | ✅ |
 
 
+Help test the new decoder
+-------------------------
+
+There is a new AIS decoder in the [`experimental`](https://github.com/dgiardini/rtl-ais/tree/experimental) branch. With our recorded test data it gets about twice as many messages as release 0.4, with a similar CPU usage, but it needs to be tested with other dongles, antennas and places.
+
+You can build that branch, or download the Windows version from [0.5 beta 1](https://github.com/dgiardini/rtl-ais/releases/tag/v0.5-beta1). Please tell us how it went in [this discussion](https://github.com/dgiardini/rtl-ais/discussions/55).
+
+
 Command Line
 ------------
 ```
