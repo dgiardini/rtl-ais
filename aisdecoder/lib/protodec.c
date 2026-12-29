@@ -199,12 +199,31 @@ void protodec_generate_nmea(struct demod_state_t *d, int bufferlen, int fillbits
             d->nmea[12] = ',';
             d->nmea[13] = d->chanid;
             d->nmea[14] = ',';
-            if (sentencenum == sentences) d->nmea[k + 1] = '0' + fillbits;
         } else {
             d->nmea[11] = ',';
             d->nmea[12] = d->chanid;
             d->nmea[13] = ',';
 		}
+
+		/*
+		 * Fill bits: the digit before the '*'.
+		 *
+		 * Each character carries 6 bits. If the message length is not a
+		 * multiple of 6, protodec_getdata() completes the last character
+		 * with zeros, and this digit tells how many of them have to be
+		 * ignored. For example, 160 bits need 27 characters = 162 bits,
+		 * so there are 2 fill bits.
+		 *
+		 * The problem: it was set only in messages of several sentences.
+		 * In the ones of a single sentence it was always 0, so other
+		 * programs took the fill bits as part of the message.
+		 *
+		 * The fix: set it in the last sentence, also when it is the only
+		 * one. In the previous ones it stays 0, they are always full. It
+		 * has to be done here, before the checksum, which includes it.
+		 */
+		if (sentencenum == sentences)
+			d->nmea[k + 1] = '0' + fillbits;
 
         m = 1;
         nmeachk = d->nmea[m++];

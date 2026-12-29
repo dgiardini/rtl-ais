@@ -187,7 +187,10 @@ void nmea_sentence_received(const char *sentence,
 
         if (sentences == sentencenum && buffer_count > 0) {
             send_or_report(buffer, buffer_count);
-            if (debug_nmea) fprintf(stderr, "%s", buffer);
+            /* The sentences are joined with memcpy(), so there is no '\0' at
+             * the end: "%s" went on and printed what was left there by a
+             * longer message. Print only buffer_count characters. */
+            if (debug_nmea) fprintf(stderr, "%.*s", (int)buffer_count, buffer);
             buffer_count=0;
         };
     }
