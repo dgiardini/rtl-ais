@@ -1,13 +1,29 @@
 rtl-ais changes
 ===============
 
-Unreleased
-----------
+Unreleased (experimental branch)
+--------------------------------
 New features:
+- The AIS decoder uses multiphase bit sampling instead of a PLL: it tries the
+  5 possible sampling positions of each bit at the same time. AIS messages are
+  short, and the PLL often lost part of them before it was aligned.
+  The PLL can still be built with -DUSE_PLL_BIT_SYNC.
+- The frequency offset of each message is measured and corrected. Ships that
+  are off frequency are received better, and -p (ppm) is less critical.
 - -k: with -T, keep streaming new messages to the connected TCP clients.
   Based on PR #34 by mik3y (#33).
 
 Fixes:
+- Messages from ships with a strong signal were lost, because of an overflow
+  in the FM demodulator.
+- A temporary network failure no longer stops rtl_ais when sending by UDP.
+- Ctrl-C while the dongle is being initialized no longer hangs. A second
+  Ctrl-C forces the exit.
+- "rtl_ais -n 2>&1 | head" no longer ends in an endless loop using 100% of
+  the CPU.
+- -A: stop if the samples can't be written (closed pipe or disk full).
+- The number of fill bits was always 0 in single sentence messages.
+- -n: garbage could be printed after messages of several sentences.
 - TCP listener (-T): a client disconnecting while receiving the saved
   messages no longer shuts down rtl_ais.
 

@@ -10,6 +10,26 @@ rtl-ais provides the `rtl_ais` command, which decodes AIS data from Software Def
 | OSX        | ✅ |
 
 
+Experimental branch: help test the new decoder
+----------------------------------------------
+
+**This is the `experimental` branch.** It has a new AIS decoder that needs to be tested with other dongles, antennas and places before it goes to `master`.
+
+* The PLL that recovered the bit clock was replaced by a multiphase decoder, that doesn't need to lock onto each transmission.
+* The frequency error of each message is measured and corrected.
+* Strong signals are no longer lost because of an overflow in the demodulator.
+
+Decoding the same recorded test data, it gets **about twice as many messages as release 0.4** (from 42% to 162% more, depending on the recorded test data). CPU usage was similar: up to 4% higher on a PC. But this is only one dongle, one antenna and one place, and it hasn't been measured on a Raspberry Pi yet.
+
+To get this branch:
+
+```console
+$ git clone -b experimental https://github.com/dgiardini/rtl-ais
+```
+
+Please tell us how it went in [Discussions](https://github.com/dgiardini/rtl-ais/discussions): there you will find what to compare. See [CHANGES](CHANGES) for the full list of changes.
+
+
 Command Line
 ------------
 ```
@@ -160,10 +180,10 @@ https://github.com/freerange/ais-on-sdr/wiki/Testing-AISDecoder#with-an-audio-fi
 
 Known Issues
 ------------
-* The `[-p ppm error]` parameter is essential for rtl_ais to work.
+* The `[-p ppm error]` parameter is still recommended, but it is less critical than before: the decoder corrects the frequency offset of each message. In our test it still decoded with an error of 20 ppm.
   * The ppm error is the frequency deviation in parts per million from the desired tuning
 frequency, and the real tuned frequency due to the crystal oscillator deviation. This
-figure is different for each device, it's very important to know  this value and pass this parameter to rtl_ais.
+figure is different for each device, it's important to know this value and pass this parameter to rtl_ais.
   * Some instructions for get the ppm error are here:
     http://www.rtl-sdr.com/how-to-calibrate-rtl-sdr-using-kalibrate-rtl-on-linux
   * and here (using SDR#):
